@@ -1,5 +1,7 @@
 const http = require("node:http");
 
+const healthBody = JSON.stringify({ status: "ok", service: "telegram-bot" });
+
 function resolvePort(port) {
   const parsedPort = Number(port ?? process.env.PORT ?? 3000);
 
@@ -12,16 +14,13 @@ function resolvePort(port) {
 
 function startHealthServer({ port } = {}) {
   const server = http.createServer((request, response) => {
-    if (request.method === "GET" && request.url === "/health") {
-      response.writeHead(200, { "Content-Type": "application/json" });
-      response.end(
-        JSON.stringify({
-          status: "ok",
-          service: "bot-da-min-telegram",
-          uptimeSeconds: Math.floor(process.uptime()),
-          timestamp: new Date().toISOString(),
-        }),
-      );
+    if (request.url === "/health" && ["GET", "HEAD"].includes(request.method)) {
+      response.writeHead(200, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "Content-Length": Buffer.byteLength(healthBody),
+      });
+      response.end(request.method === "HEAD" ? undefined : healthBody);
       return;
     }
 

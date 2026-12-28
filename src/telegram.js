@@ -12,6 +12,8 @@ function getTelegramBotToken() {
 function createTelegramError(data, method, statusCode) {
   const error = new Error(data?.description || `Erro ao executar o método ${method}.`);
   error.code = data?.error_code || statusCode;
+  error.telegramRejected = data?.ok === false && Number.isInteger(data.error_code)
+    && data.error_code >= 400 && data.error_code < 500;
   const retryAfterSeconds = Number(data?.parameters?.retry_after);
   if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) error.retryAfterMs = retryAfterSeconds * 1000;
   return error;

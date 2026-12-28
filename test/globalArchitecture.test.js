@@ -129,7 +129,7 @@ test("refresh e consumo permanecem transacionais e protegidos por linha", () => 
   const source = read("src/services/dartGameService.js");
   assert.match(source, /sequelize\.transaction/);
   assert.match(source, /lock: transaction\.LOCK\.UPDATE/);
-  assert.match(source, /player\.dartsAvailable \+= elapsedDays \* DARTS_PER_DAY/);
+  assert.match(source, /player\.dartsAvailable \+= creditedDays \* DARTS_PER_DAY/);
   assert.match(source, /player\.dartsAvailable -= 1/);
 });
 

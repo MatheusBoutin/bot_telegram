@@ -1,4 +1,5 @@
 const DARTS_PER_DAY = 10;
+const MAX_DART_BALANCE = 2_147_483_647;
 
 const DARTS_TIME_ZONE = "America/Sao_Paulo";
 
@@ -17,6 +18,7 @@ const DART_RARITY_WEIGHTS = Object.freeze({
 
 module.exports = {
   DARTS_PER_DAY,
+  MAX_DART_BALANCE,
   DARTS_TIME_ZONE,
   DART_GAME_SESSION_DURATION_MS,
   CARD_REVEAL_DELAY_MS,

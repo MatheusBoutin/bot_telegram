@@ -64,8 +64,13 @@ test("ajuda mostra exatamente os comandos disponíveis para membros", () => {
   );
   assert.doesNotMatch(
     HELP_TEXT,
-    /responda|respondendo|gerenciamento|ajuste de XP/i,
+    /gerenciamento|ajuste de XP/i,
   );
+  for (const guide of [HELP_TEXT, ADMIN_HELP_TEXT]) {
+    assert.match(guide, /\/acervo10 .*privado/);
+    assert.match(guide, /\/doaracervo <quantidade> .*respondendo/);
+    assert.match(guide, /\/doaracervo <quantidade> @usuário/);
+  }
 });
 
 test("ajuda administrativa separa local e modo de uso", () => {

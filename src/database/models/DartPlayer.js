@@ -14,6 +14,7 @@ const DartPlayer = sequelize.define(
       validate: { min: 0 },
     },
     dartsRefreshedOn: { type: DataTypes.DATEONLY, allowNull: true },
+    dartsReserved: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   },
   { tableName: "dart_players" },
 );

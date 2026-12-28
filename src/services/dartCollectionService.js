@@ -3,7 +3,7 @@ const {
   sequelize, Franchise, DartCharacter, DartCollectionEntry,
 } = require("../database/models");
 
-async function registerObtainedCharacter({ userId, characterId, obtainedAt = new Date() }) {
+async function registerObtainedCharacter({ userId, characterId, obtainedAt = new Date(), transaction }) {
   const rows = await sequelize.query(
     `INSERT INTO dart_collection_entries
        ("userId", "characterId", quantity, "firstObtainedAt", "lastObtainedAt", "createdAt", "updatedAt")
@@ -13,7 +13,7 @@ async function registerObtainedCharacter({ userId, characterId, obtainedAt = new
            "lastObtainedAt" = EXCLUDED."lastObtainedAt",
            "updatedAt" = EXCLUDED."updatedAt"
      RETURNING *`,
-    { replacements: { userId, characterId, obtainedAt }, type: QueryTypes.SELECT },
+    { replacements: { userId, characterId, obtainedAt }, type: QueryTypes.SELECT, transaction },
   );
   return rows[0];
 }

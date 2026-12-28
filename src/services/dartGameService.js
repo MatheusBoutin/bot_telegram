@@ -1,5 +1,5 @@
 const { sequelize, DartPlayer, Franchise, DartCharacter } = require("../database/models");
-const { DARTS_PER_DAY, DARTS_TIME_ZONE, DART_RARITY_WEIGHTS } = require("../config/dartGameConfig");
+const { DARTS_PER_DAY, DARTS_TIME_ZONE, DART_RARITY_WEIGHTS, MAX_DART_BALANCE } = require("../config/dartGameConfig");
 
 function getDartDay(date = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
@@ -43,8 +43,11 @@ function refreshPlayerForDay(player, today) {
   if (!Number.isFinite(elapsedDays) || elapsedDays <= 0) return false;
 
   // Cada data diária completa concede uma nova cota sem limitar o saldo anterior.
-  player.dartsAvailable += elapsedDays * DARTS_PER_DAY;
-  player.dartsRefreshedOn = new Date(previousDay + elapsedDays * 86_400_000)
+  const capacity = MAX_DART_BALANCE - player.dartsAvailable - (player.dartsReserved ?? 0);
+  const creditedDays = Math.min(elapsedDays, Math.floor(capacity / DARTS_PER_DAY));
+  if (creditedDays <= 0) return false;
+  player.dartsAvailable += creditedDays * DARTS_PER_DAY;
+  player.dartsRefreshedOn = new Date(previousDay + creditedDays * 86_400_000)
     .toISOString()
     .slice(0, 10);
   return true;
@@ -111,7 +114,16 @@ function chooseWeightedCharacter(characters, random = Math.random) {
 }
 
 async function drawCharacter(franchise) {
-  return chooseWeightedCharacter(await DartCharacter.findAll({ where: { franchiseId: franchise.id, active: true } }));
+  const [character] = await drawCharacters(franchise, 1);
+  return character || null;
+}
+
+async function drawCharacters(franchise, count, transaction, random = Math.random) {
+  const characters = await DartCharacter.findAll({
+    where: { franchiseId: franchise.id, active: true }, order: [["id", "ASC"]], transaction,
+  });
+  if (!characters.length) return [];
+  return Array.from({ length: count }, () => chooseWeightedCharacter(characters, random));
 }
 
 async function findActiveCharacter(characterId, franchiseId) {
@@ -127,7 +139,7 @@ async function findPlayableFranchise(franchiseId) {
 module.exports = {
   getDartDay, getRenewalCountdown, getDartPlayer, refreshDailyDarts, consumeDart, refundDart,
   getPlayableFranchises, chooseWeightedCharacter, drawCharacter, findPlayableFranchise,
-  findActiveCharacter,
+  findActiveCharacter, drawCharacters,
   refreshPlayerForDay,
   findOrCreateLockedPlayer,
 };

@@ -2,6 +2,7 @@ const { DART_GAME_SESSION_DURATION_MS } = require("../config/dartGameConfig");
 
 const dartGameSessions = new Map();
 const processedCallbacks = new Map();
+const runningBatches = new Map();
 const MAX_PROCESSED_CALLBACKS = 10_000;
 
 function getSessionKey(chatId, userId) {
@@ -66,6 +67,20 @@ function releaseDartCallback(callbackQueryId) {
   processedCallbacks.delete(callbackQueryId);
 }
 
+function isBatchRunning(userId) {
+  return runningBatches.has(userId);
+}
+
+function runBatchInBackground(userId, task) {
+  const running = Promise.resolve().then(task).finally(() => runningBatches.delete(userId));
+  runningBatches.set(userId, running);
+  return running;
+}
+
+function drainBatches() {
+  return Promise.allSettled(runningBatches.values());
+}
+
 module.exports = {
   saveDartGameSession,
   getDartGameSession,
@@ -75,4 +90,7 @@ module.exports = {
   hasProcessedDartCallback,
   markDartCallbackProcessed,
   releaseDartCallback,
+  isBatchRunning,
+  runBatchInBackground,
+  drainBatches,
 };

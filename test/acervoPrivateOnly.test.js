@@ -6,9 +6,9 @@ const path = require("node:path");
 const root = path.join(__dirname, "..");
 const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
 
-test("dispatcher bloqueia acervo e dardos em grupo antes de criar usuário ou clube", () => {
+test("dispatcher bloqueia acervo, acervo10 e dardos em grupo antes de criar usuário ou clube", () => {
   const source = read("src/handlers/messageHandler.js");
-  const restriction = source.indexOf('["/acervo", "/dardos"].includes(commandName) && message.chat.type !== "private"');
+  const restriction = source.indexOf('["/acervo", "/acervo10", "/dardos"].includes(commandName) && message.chat.type !== "private"');
   assert.ok(restriction >= 0);
   assert.ok(restriction < source.indexOf("const user = await getOrCreateUser(message)"));
   assert.ok(restriction < source.indexOf("const club = await getOrCreateClub(message)"));

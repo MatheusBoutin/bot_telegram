@@ -5,6 +5,10 @@ const HELP_COMMANDS = new Set(["/ajuda", "/help", "/start"]);
 const HELP_TEXT = `✨ Guia de comandos
 
 /acervo — explore o acervo no privado
+/acervo10 — explore dez livros de uma vez no privado.
+/doaracervo <quantidade> — doe explorações respondendo à mensagem de outra pessoa.
+/doaracervo <quantidade> @usuário — doe explorações mencionando o destinatário.
+As doações são descontadas do seu próprio saldo.
 Você recebe dez explorações por dia. As explorações não utilizadas ficam acumuladas.
 
 /colecao — veja as cartas que você já encontrou

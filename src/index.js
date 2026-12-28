@@ -5,6 +5,8 @@ const { getBotOwnerId } = require("./config/botOwnerConfig");
 const { startHealthServer, closeHealthServer } = require("./http/healthServer");
 const { runPolling } = require("./services/pollingService");
 const { redactTelegramSecrets } = require("./telegram");
+const { recoverBatches } = require("./services/dartDrawBatchService");
+const { drainBatches } = require("./services/dartGameSessionService");
 
 let isRunning = true;
 let healthServer;
@@ -50,6 +52,8 @@ async function ensureDatabaseIsMigrated() {
     "bot_admins",
     "dart_players",
     "dart_collection_entries",
+    "dart_draw_batches",
+    "dart_transfers",
   ];
   const tables = await sequelize.getQueryInterface().showAllTables();
   const tableNames = tables.map((table) =>
@@ -119,12 +123,14 @@ async function main() {
   console.log("Banco de dados conectado.");
 
   await ensureDatabaseIsMigrated();
+  await recoverBatches((id, error) => console.error("Falha ao recuperar lote", id, formatError(error)));
   console.log("Migrations carregadas.");
 
   healthServer = await startHealthServer();
   console.log(`Servidor HTTP escutando na porta ${healthServer.address().port}.`);
 
   await runPolling(() => isRunning);
+  await drainBatches();
   await closeResources();
   console.log("Bot desligado.");
 }

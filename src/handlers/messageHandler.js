@@ -2,6 +2,8 @@ const { telegramRequest } = require("../telegram");
 const { profileCommand } = require("../commands/profileCommand");
 const { rankCommand } = require("../commands/rankCommand");
 const { acervoCommand, privateOnlyAcervoNotice } = require("../commands/dartsCommand");
+const { dartTransferCommand } = require("../commands/dartTransferCommand");
+const { BATCH_SIZE } = require("../services/dartDrawBatchService");
 const { collectionCommand } = require("../commands/collectionCommand");
 const { grantXpCommand } = require("../commands/grantXpCommand");
 const { adjustXpCommand } = require("../commands/adjustXpCommand");
@@ -70,7 +72,7 @@ async function handleMessage(message, updateId = message.update_id) {
     return;
   }
 
-  if (["/acervo", "/dardos"].includes(commandName) && message.chat.type !== "private") {
+  if (["/acervo", "/acervo10", "/dardos"].includes(commandName) && message.chat.type !== "private") {
     return privateOnlyAcervoNotice(message);
   }
   if (commandName === "/start" && commandArguments[0]?.toLowerCase() === "acervo" && message.chat.type === "private") {
@@ -85,6 +87,8 @@ async function handleMessage(message, updateId = message.update_id) {
   const user = await getOrCreateUser(message);
 
   if (commandName === "/meuid") return meuidCommand(message);
+  if (commandName === "/doaracervo") return dartTransferCommand(message, user);
+  if (commandName === "/acervo10") return acervoCommand(message, user, BATCH_SIZE);
   if (commandName === "/daradmin") return grantAdminCommand(message, user);
   if (commandName === "/removeradmin") return removeAdminCommand(message, user);
   if (commandName === "/daracervos") {

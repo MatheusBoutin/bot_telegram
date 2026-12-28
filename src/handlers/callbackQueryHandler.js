@@ -4,8 +4,10 @@ const { handleDartCatalogCallback } = require("./dartCatalogCallbackHandler");
 
 const { handleDartGameCallback } = require("./dartGameCallbackHandler");
 const { handleDartCollectionCallback } = require("./dartCollectionCallbackHandler");
+const { handleDartTransferCallback } = require("../commands/dartTransferCommand");
 
 async function handleCallbackQuery(callbackQuery, context = {}) {
+  if (await handleDartTransferCallback(callbackQuery)) return;
   const collectionCallbackHandled = await handleDartCollectionCallback(callbackQuery);
   if (collectionCallbackHandled) return;
 

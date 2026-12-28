@@ -12,7 +12,12 @@ XP NO GRUPO
 
 📚 CATÁLOGO E ACERVO
 
-/daracervos <quantidade> [motivo] — responde a um usuário e adiciona explorações ao saldo dele
+/acervo10 — explore dez livros de uma vez no privado.
+/doaracervo <quantidade> — doe explorações respondendo à mensagem de outra pessoa.
+/doaracervo <quantidade> @usuário — doe explorações mencionando o destinatário.
+As doações são descontadas do saldo de quem doa.
+
+/daracervos <quantidade> [motivo] — concessão administrativa de novas explorações ao responder a um usuário
 
 /franquias — lista as franquias cadastradas
 /criarfranquia — cadastra uma nova franquia

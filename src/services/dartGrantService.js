@@ -21,12 +21,12 @@ async function grantDarts({ targetTelegramId, adminUser, amount, reason, telegra
     return await sequelize.transaction(async (transaction) => {
       const duplicate = await DartGrant.findOne({ where: { telegramUpdateId: String(telegramUpdateId) }, transaction });
       if (duplicate) return { duplicate: true, grant: duplicate };
-      const user = await User.findOne({ where: { telegramId: String(targetTelegramId) }, transaction, lock: transaction.LOCK.UPDATE });
+      const user = await User.findOne({ where: { telegramId: String(targetTelegramId) }, transaction, lock: transaction.LOCK.NO_KEY_UPDATE });
       if (!user) throw new DartGrantError("USER_NOT_FOUND", "Esse Telegram ID não foi encontrado entre os usuários conhecidos pelo bot.");
       const player = await findOrCreateLockedPlayer(user.id, transaction, getDartDay(date));
       refreshPlayerForDay(player, getDartDay(date));
       const newBalance = player.dartsAvailable + amount;
-      if (newBalance > MAX_ADMIN_DART_GRANT) throw new DartGrantError("BALANCE_OVERFLOW", "O saldo resultante excede o limite seguro do banco.");
+      if (newBalance + (player.dartsReserved ?? 0) > MAX_ADMIN_DART_GRANT) throw new DartGrantError("BALANCE_OVERFLOW", "O saldo resultante excede o limite seguro do banco.");
       player.dartsAvailable = newBalance;
       await player.save({ transaction });
       const grant = await DartGrant.create({ userId: user.id, adminUserId: adminUser.id, amount, reason: reason || null, telegramUpdateId: String(telegramUpdateId) }, { transaction });

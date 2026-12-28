@@ -13,6 +13,7 @@ const sessions = require("../services/dartGameSessionService");
 const collection = require("../services/dartCollectionService");
 const batch = require("../services/dartDrawBatchService");
 const { revealBatch } = require("./dartDrawBatch");
+const { batchModeMenu } = require("../commands/dartsCommand");
 
 const delay = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -46,7 +47,7 @@ function isInvalidTelegramFile(error) {
   );
 }
 
-function shelfKeyboard(franchises, suffix) {
+function shelfKeyboard(franchises, suffix, action = "play") {
   const rows = [];
   for (let i = 0; i < franchises.length; i += 2)
     rows.push(
@@ -54,7 +55,7 @@ function shelfKeyboard(franchises, suffix) {
         .slice(i, i + 2)
         .map(({ franchise }) => ({
           text: `📚 ${franchise.name}`,
-          callback_data: `darts:play:${franchise.id}${suffix}`,
+          callback_data: `darts:${action}:${franchise.id}${suffix}`,
         })),
     );
   return { inline_keyboard: rows };
@@ -68,6 +69,7 @@ function createDartGameCallbackHandler(overrides = {}) {
     refundDart: game.refundDart,
     findPlayableFranchise: game.findPlayableFranchise,
     getPlayableFranchises: game.getPlayableFranchises,
+    getDartPlayer: game.getDartPlayer,
     drawCharacter: game.drawCharacter,
     findActiveCharacter: game.findActiveCharacter,
     registerObtainedCharacter: collection.registerObtainedCharacter,
@@ -119,6 +121,76 @@ function createDartGameCallbackHandler(overrides = {}) {
         )
       : null;
 
+  async function handleBatch(query, ctx, user, session, action) {
+    const { chatId } = ctx;
+    const { batchId } = session;
+    const showShelves = action === "darts:shelves" && session.stage === "batch_modes";
+    const showModes = action === "darts:modes" && session.stage === "batch_shelves";
+    if (showShelves || showModes) {
+      let menu;
+      let nextSession;
+      if (showShelves) {
+        const shelves = await deps.getPlayableFranchises();
+        const keyboard = shelfKeyboard(shelves, `:${batchId}`, "open");
+        keyboard.inline_keyboard.push([{ text: "↩️ Voltar", callback_data: `darts:modes:${batchId}` }]);
+        menu = {
+          text: shelves.length
+            ? "📚 Acervo Literary\n\nEscolha uma estante:"
+            : "📚 Acervo Literary\n\nAinda não há cartas disponíveis no acervo.",
+          reply_markup: keyboard,
+        };
+        nextSession = { stage: "batch_shelves", batchId, franchiseIds: shelves.map(({ franchise }) => franchise.id) };
+      } else {
+        const player = await deps.getDartPlayer(user);
+        menu = batchModeMenu(player.dartsAvailable, batchId);
+        nextSession = { stage: "batch_modes", batchId };
+      }
+      if (deps.getDartGameSession(chatId, user.id) !== session) {
+        return answer(query, ctx, "Esse menu expirou.");
+      }
+      deps.saveDartGameSession(chatId, user.id, nextSession);
+      const current = deps.getDartGameSession(chatId, user.id);
+      const edited = await call("editMessageText", {
+        chat_id: chatId, message_id: query.message.message_id, ...menu,
+      }, ctx, "batch_menu", true);
+      if (edited === null && deps.getDartGameSession(chatId, user.id) === current) {
+        deps.saveDartGameSession(chatId, user.id, session);
+      }
+      return answer(query, ctx);
+    }
+
+    const selected = action.match(/^darts:open:(\d+)$/);
+    const franchiseId = selected ? Number(selected[1]) : null;
+    const random = action === "darts:random" && session.stage === "batch_modes";
+    const specific = session.stage === "batch_shelves" && session.franchiseIds.includes(franchiseId);
+    if ((!random && !specific) || deps.hasProcessedDartCallback(query.id)) {
+      return answer(query, ctx, "Esse menu expirou.");
+    }
+
+    const processing = { ...session, stage: "processing", callbackQueryId: query.id };
+    deps.saveDartGameSession(chatId, user.id, processing);
+    deps.markDartCallbackProcessed(query.id);
+    const task = async () => {
+      try {
+        await answer(query, ctx);
+        await revealBatch({
+          deps, id: batchId, userId: user.id, chatId, franchiseId,
+          call: (method, body, stage, warning) => call(method, body, ctx, stage, warning),
+          notify: (message) => notify(chatId, message, ctx, "batch_result"),
+        });
+      } catch (error) {
+        logDraw("error", { ...ctx, batchId }, "batch", null, error);
+        await notify(chatId, `Não foi possível concluir o processamento do lote. Referência: ${batchId}.`, ctx, "batch_failed");
+      } finally {
+        deps.saveDartGameSession(chatId, user.id, { ...processing, stage: "completed" });
+        await disable(query, ctx);
+      }
+    };
+    const running = sessions.runBatchInBackground(user.id, task);
+    if (!deps.backgroundBatch) await running;
+    else void running.catch((error) => logDraw("error", ctx, "batch_task", null, error));
+  }
+
   return async function handle(query, updateContext = {}) {
     if (!isDartGameCallback(query)) return false;
     if (!query.message?.chat || !query.from) {
@@ -164,12 +236,16 @@ function createDartGameCallbackHandler(overrides = {}) {
       return true;
     }
     const action = suffix ? query.data.slice(0, -suffix.length) : query.data;
+    if (session?.batchId) {
+      if (String(query.from.id) !== String(chatId)) {
+        await answer(query, ctx, "Esse menu expirou.");
+      } else {
+        await handleBatch(query, ctx, user, session, action);
+      }
+      return true;
+    }
 
     if (action === "darts:back") {
-      if (session?.batchId && session.stage !== "shelf_selected") {
-        await answer(query, ctx, "Esse menu expirou.");
-        return true;
-      }
       if (session) deps.saveDartGameSession(chatId, user.id, { ...session, stage: "ready" });
       const shelves = await deps.getPlayableFranchises();
       await answer(query, ctx);
@@ -190,7 +266,7 @@ function createDartGameCallbackHandler(overrides = {}) {
     const select = action.match(/^darts:play:(\d+)$/);
     if (select) {
       const id = Number(select[1]);
-      if (!session || (session.batchId && session.stage !== "ready") || !session.franchiseIds.includes(id)) {
+      if (!session || !session.franchiseIds.includes(id)) {
         await answer(query, ctx);
         await notify(
           chatId,
@@ -228,7 +304,7 @@ function createDartGameCallbackHandler(overrides = {}) {
           text: `📚 Estante: ${franchise.name}\n\nUm livro chama sua atenção entre os demais.\n\nAbra-o para descobrir qual carta se esconde entre as páginas.`,
           reply_markup: {
             inline_keyboard: [
-              [{ text: session.batchId ? "📖 Abrir 10 livros" : "📖 Abrir livro", callback_data: `darts:open:${id}${suffix}` }],
+              [{ text: "📖 Abrir livro", callback_data: `darts:open:${id}${suffix}` }],
               [{ text: "⬅️ Voltar às estantes", callback_data: `darts:back${suffix}` }],
             ],
           },
@@ -271,33 +347,6 @@ function createDartGameCallbackHandler(overrides = {}) {
     };
     deps.saveDartGameSession(chatId, user.id, processing);
     deps.markDartCallbackProcessed(query.id);
-    if (session.batchId) {
-      const task = async () => {
-        try {
-          await answer(query, ctx);
-          const franchise = await deps.findPlayableFranchise(franchiseId);
-          if (!franchise) {
-            await notify(chatId, "Esta estante não está mais disponível.", ctx, "unavailable");
-            return;
-          }
-          await revealBatch({
-            deps, id: session.batchId, userId: user.id, chatId, franchise,
-            call: (method, body, stage, warning) => call(method, body, ctx, stage, warning),
-            notify: (message) => notify(chatId, message, ctx, "batch_result"),
-          });
-        } catch (error) {
-          logDraw("error", { ...ctx, batchId: session.batchId }, "batch", null, error);
-          await notify(chatId, `Não foi possível concluir o processamento do lote. Referência: ${session.batchId}.`, ctx, "batch_failed");
-        } finally {
-          deps.saveDartGameSession(chatId, user.id, { ...processing, stage: "completed" });
-          await disable(query, ctx);
-        }
-      };
-      const running = sessions.runBatchInBackground(user.id, task);
-      if (!deps.backgroundBatch) await running;
-      else void running.catch((error) => logDraw("error", ctx, "batch_task", null, error));
-      return true;
-    }
     await answer(query, ctx);
     const franchise = await deps.findPlayableFranchise(franchiseId);
     if (!franchise) {

@@ -1,12 +1,22 @@
 const { DART_RARITY_LABELS, DART_RARITY_EMOJIS } = require("../config/dartConfig");
 const { BATCH_SIZE, insufficientBatchText } = require("../services/dartDrawBatchService");
 
-function albumMedia(cards, franchise) {
-  return cards.map((card, index) => ({
+function albumMedia(draws) {
+  return draws.map(({ card, shelf }, index) => ({
     type: "photo",
     media: card.imageFileId,
-    caption: `🎴 ${index + 1}/${BATCH_SIZE} · ${card.name}\n📚 ${franchise.name}\n${DART_RARITY_EMOJIS[card.rarity]} ${DART_RARITY_LABELS[card.rarity]}\n\n${card.description}`.slice(0, 1024).toWellFormed(),
+    caption: `🎴 ${index + 1}/${BATCH_SIZE} · ${card.name}\n📚 ${shelf.name}\n${DART_RARITY_EMOJIS[card.rarity]} ${DART_RARITY_LABELS[card.rarity]}\n\n${card.description}`.slice(0, 1024).toWellFormed(),
   }));
+}
+
+function shelfDistribution(draws, delivery) {
+  const counts = new Map();
+  for (const { index } of delivery) {
+    const { shelf } = draws[index];
+    if (!counts.has(shelf.id)) counts.set(shelf.id, { name: shelf.name, count: 0 });
+    counts.get(shelf.id).count += 1;
+  }
+  return [...counts.values()].map(({ name, count }) => `📚 ${name}: ${count}`).join("\n");
 }
 
 function albumDelivery(messages, media, chatId) {
@@ -22,13 +32,16 @@ function albumDelivery(messages, media, chatId) {
   return delivery;
 }
 
-async function revealBatch({ deps, id, userId, chatId, franchise, call, notify }) {
-  const result = await deps.prepareBatch(id, userId, franchise);
+async function revealBatch({ deps, id, userId, chatId, franchiseId, call, notify }) {
+  const random = franchiseId === null;
+  const result = await deps.prepareBatch(id, userId, franchiseId);
   if (result.status === "duplicate") return;
   if (result.status === "insufficient") return notify(insufficientBatchText(result.balance));
-  if (result.status === "empty") return notify("Esta estante ficou sem cartas disponíveis.");
+  if (result.status === "empty") {
+    return notify(random ? "Ainda não há cartas disponíveis no acervo." : "Esta estante ficou sem cartas disponíveis.");
+  }
 
-  const media = albumMedia(result.cards, franchise);
+  const media = albumMedia(result.draws);
   if (deps.bookAnimation) {
     await call("sendAnimation", { chat_id: chatId, animation: deps.bookAnimation }, "animation", true);
   } else {
@@ -62,7 +75,8 @@ async function revealBatch({ deps, id, userId, chatId, franchise, call, notify }
   const { delivered, refunded, newCards, balance } = settled;
   if (!delivered) return notify(`O álbum não pôde ser entregue. ${refunded} explorações foram devolvidas.\n\nExplorações restantes: ${balance}`);
   const refundNotice = refunded ? `\nExplorações devolvidas: ${refunded}` : "";
-  return notify(`📚 Exploração concluída!\n\n🎴 Cartas encontradas: ${delivered}\n✨ Novas cartas na coleção: ${newCards}\n🔁 Cartas repetidas: ${delivered - newCards}${refundNotice}\n\nExplorações restantes: ${balance}`);
+  const distribution = random ? `\n\nEstantes exploradas:\n${shelfDistribution(result.draws, delivery)}\n` : "";
+  return notify(`📚 Exploração concluída!\n\n🎴 Cartas encontradas: ${delivered}${distribution}\n✨ Novas cartas: ${newCards}\n🔁 Cartas repetidas: ${delivered - newCards}${refundNotice}\n\n📖 Explorações restantes: ${balance}`);
 }
 
 module.exports = { revealBatch };

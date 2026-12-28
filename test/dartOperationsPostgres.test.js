@@ -60,13 +60,49 @@ if (process.env.LITERARY_TEST_POSTGRES !== "1") {
     ]);
   });
 
+  test("lote aleatório inclui estantes recém-cadastradas e exclui as arquivadas ou sem cartas ativas", async () => {
+    const first = await cards();
+    const archived = await cards();
+    await archived.franchise.update({ active: false });
+    const inactive = await cards();
+    await DartCharacter.update({ active: false }, { where: { franchiseId: inactive.franchise.id } });
+    const empty = await Franchise.create({ name: "Vazia", normalizedName: randomUUID() });
+    const newest = await cards();
+    const reader = await user(20);
+    const eligible = (await game.getPlayableFranchises())
+      .map(({ franchise }) => franchise.id).sort((a, b) => a - b);
+    for (const shelf of [archived.franchise, inactive.franchise, empty]) {
+      assert.ok(!eligible.includes(shelf.id));
+      assert.deepEqual(await batch.prepareBatch(randomUUID(), reader.id, shelf.id), { status: "empty" });
+    }
+    const targetIds = [
+      newest.franchise.id, newest.franchise.id, first.franchise.id, newest.franchise.id, first.franchise.id,
+      first.franchise.id, newest.franchise.id, newest.franchise.id, newest.franchise.id, first.franchise.id,
+    ];
+    const rolls = targetIds.flatMap((id) => [(eligible.indexOf(id) + 0.5) / eligible.length, 0]);
+    let calls = 0;
+    const id = randomUUID();
+    const result = await batch.prepareBatch(id, reader.id, null, () => rolls[calls++]);
+    assert.equal(calls, 20);
+    assert.equal(result.status, "prepared");
+    assert.deepEqual(result.draws.map(({ shelf }) => shelf.id), targetIds);
+    assert.deepEqual(result.draws.map(({ card }) => card.rarity), Array(10).fill("common"));
+    assert.deepEqual(await balances(reader), [10]);
+    assert.equal(await batch.startBatchDelivery(id), true);
+    await batch.recordBatchDelivery(id, targetIds.map((_, index) => ({ index, messageId: index + 1 })));
+    assert.deepEqual(await batch.settleBatch(id), { delivered: 10, refunded: 0, newCards: 2, balance: 10 });
+    const entries = await DartCollectionEntry.findAll({ where: { userId: reader.id }, order: [["quantity", "ASC"]] });
+    assert.deepEqual(entries.map(({ quantity }) => quantity), [4, 6]);
+  });
+
   test("lote debita dez uma única vez e contabiliza todas as cópias inéditas e repetidas", async () => {
     const { franchise, characters } = await cards();
     await DartCharacter.update({ active: false }, { where: { id: characters.slice(1).map(({ id }) => id) } });
     const reader = await user(200);
     const id = randomUUID();
-    const preparations = await Promise.all([batch.prepareBatch(id, reader.id, franchise), batch.prepareBatch(id, reader.id, franchise)]);
+    const preparations = await Promise.all([batch.prepareBatch(id, reader.id, franchise.id), batch.prepareBatch(id, reader.id, franchise.id)]);
     assert.deepEqual(preparations.map(({ status }) => status).sort(), ["duplicate", "prepared"]);
+    assert.deepEqual(preparations.find(({ draws }) => draws).draws.map(({ shelf }) => shelf.id), Array(10).fill(franchise.id));
     assert.deepEqual(await balances(reader), [190]);
     assert.equal(await batch.startBatchDelivery(id), true);
     assert.equal(await batch.startBatchDelivery(id), false);
@@ -74,7 +110,7 @@ if (process.env.LITERARY_TEST_POSTGRES !== "1") {
     const settled = await Promise.all([batch.settleBatch(id), batch.settleBatch(id)]);
     assert.deepEqual(settled.filter(Boolean), [{ delivered: 10, refunded: 0, newCards: 1, balance: 190 }]);
     assert.equal((await DartCollectionEntry.findOne({ where: { userId: reader.id, characterId: characters[0].id } })).quantity, 10);
-    assert.deepEqual(await batch.prepareBatch(randomUUID(), (await user(7)).id, franchise), { status: "insufficient", balance: 7 });
+    assert.deepEqual(await batch.prepareBatch(randomUUID(), (await user(7)).id, franchise.id), { status: "insufficient", balance: 7 });
   });
 
   test("recuperação devolve o não enviado, liquida entregas observadas e preserva o incerto", async () => {
@@ -82,7 +118,7 @@ if (process.env.LITERARY_TEST_POSTGRES !== "1") {
     const [unsent, partial, uncertain, rejected] = await Promise.all(Array.from({ length: 4 }, () => user(10)));
     const ids = await Promise.all([unsent, partial, uncertain, rejected].map(async (reader) => {
       const id = randomUUID();
-      assert.equal((await batch.prepareBatch(id, reader.id, franchise)).status, "prepared");
+      assert.equal((await batch.prepareBatch(id, reader.id, franchise.id)).status, "prepared");
       return id;
     }));
     for (const id of ids.slice(1)) assert.equal(await batch.startBatchDelivery(id), true);
@@ -147,7 +183,7 @@ if (process.env.LITERARY_TEST_POSTGRES !== "1") {
     const transfer = await proposal(donor, recipient, 19);
     const batchId = randomUUID();
     const results = await Promise.all([
-      batch.prepareBatch(batchId, donor.id, franchise), game.consumeDart(donor), confirm(transfer, donor),
+      batch.prepareBatch(batchId, donor.id, franchise.id), game.consumeDart(donor), confirm(transfer, donor),
     ]);
     assert.equal(results[0].status, "prepared");
     assert.equal(results[1].consumed, true);
@@ -177,7 +213,7 @@ if (process.env.LITERARY_TEST_POSTGRES !== "1") {
     const reader = await user(MAX_DART_BALANCE);
     const donor = await user(20);
     const id = randomUUID();
-    assert.equal((await batch.prepareBatch(id, reader.id, franchise)).status, "prepared");
+    assert.equal((await batch.prepareBatch(id, reader.id, franchise.id)).status, "prepared");
     assert.equal((await confirm(await proposal(donor, reader, 1), donor)).status, "overflow");
     assert.equal((await batch.settleBatch(id)).balance, MAX_DART_BALANCE);
     assert.deepEqual(await balances(donor, reader), [20, MAX_DART_BALANCE]);

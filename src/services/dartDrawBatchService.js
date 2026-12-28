@@ -1,14 +1,14 @@
 const { Op } = require("sequelize");
-const { sequelize } = require("../database/models");
+const { sequelize, Franchise, DartCharacter } = require("../database/models");
 const { DartDrawBatch } = require("../database/models/DartOperations");
-const { drawCharacters, findOrCreateLockedPlayer, getDartDay, refreshPlayerForDay } = require("./dartGameService");
+const { chooseWeightedCharacter, findOrCreateLockedPlayer, getDartDay, refreshPlayerForDay } = require("./dartGameService");
 const { registerObtainedCharacter } = require("./dartCollectionService");
 
 const BATCH_SIZE = 10;
 const insufficientBatchText = (balance) =>
   `📚 Você precisa de 10 explorações para utilizar o /acervo10.\n\nExplorações disponíveis: ${balance}\nFaltam: ${BATCH_SIZE - balance}`;
 
-async function prepareBatch(id, userId, franchise) {
+async function prepareBatch(id, userId, franchiseId, random = Math.random) {
   return sequelize.transaction(async (transaction) => {
     const today = getDartDay();
     const player = await findOrCreateLockedPlayer(userId, transaction, today);
@@ -18,18 +18,27 @@ async function prepareBatch(id, userId, franchise) {
       await player.save({ transaction });
       return { status: "insufficient", balance: player.dartsAvailable };
     }
-    const cards = await drawCharacters(franchise, BATCH_SIZE, transaction);
-    if (!cards.length) {
+    const shelves = await Franchise.findAll({
+      where: { active: true, ...(franchiseId === null ? {} : { id: franchiseId }) },
+      include: [{ model: DartCharacter, as: "characters", where: { active: true }, required: true }],
+      order: [["id", "ASC"], [{ model: DartCharacter, as: "characters" }, "id", "ASC"]],
+      transaction,
+    });
+    if (!shelves.length) {
       await player.save({ transaction });
       return { status: "empty" };
     }
+    const draws = Array.from({ length: BATCH_SIZE }, () => {
+      const shelf = shelves[franchiseId === null ? Math.floor(random() * shelves.length) : 0];
+      return { card: chooseWeightedCharacter(shelf.characters, random), shelf };
+    });
     player.dartsAvailable -= BATCH_SIZE;
     player.dartsReserved += BATCH_SIZE;
     await player.save({ transaction });
     await DartDrawBatch.create({
-      id, userId, characterIds: cards.map((card) => card.id), status: "prepared",
+      id, userId, characterIds: draws.map(({ card }) => card.id), status: "prepared",
     }, { transaction });
-    return { status: "prepared", cards };
+    return { status: "prepared", draws };
   });
 }
 

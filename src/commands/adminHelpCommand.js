@@ -12,7 +12,7 @@ XP NO GRUPO
 
 📚 CATÁLOGO E ACERVO
 
-/acervo10 — explore dez livros de uma vez no privado.
+/acervo10 — explore dez livros de uma vez, escolhendo uma estante específica ou sorteando entre todas as estantes disponíveis. Somente no privado.
 /doaracervo <quantidade> — doe explorações respondendo à mensagem de outra pessoa.
 /doaracervo <quantidade> @usuário — doe explorações mencionando o destinatário.
 As doações são descontadas do saldo de quem doa.

@@ -6,20 +6,32 @@ const { createDartGameCallbackHandler } = require("../src/handlers/dartGameCallb
 const { createDartTransferHandlers } = require("../src/commands/dartTransferCommand");
 const { parseTransferAmount } = require("../src/services/dartTransferService");
 const sessions = require("../src/services/dartGameSessionService");
+const telegram = require("../src/telegram");
+const game = require("../src/services/dartGameService");
+const { acervoCommand } = require("../src/commands/dartsCommand");
+const { BATCH_SIZE } = require("../src/services/dartDrawBatchService");
 
-for (const scenario of ["success", "partial", "rejected", "uncertain", "insufficient"]) {
+for (const scenario of ["success", "random", "partial", "rejected", "uncertain", "insufficient", "empty"]) {
   test(`álbum: ${scenario}`, async () => {
     const calls = [];
     const notices = [];
     const cards = Array.from({ length: 10 }, () => ({
       id: 1, imageFileId: "card", name: "Carta", rarity: "common", description: "Descrição",
     }));
+    const random = ["random", "partial", "empty"].includes(scenario);
+    const draws = cards.map((card, index) => ({
+      card,
+      shelf: random && index >= 4 ? { id: 2, name: "Outra estante" } : { id: 1, name: "Estante" },
+    }));
     let observed;
     await revealBatch({
-      id: "batch", userId: 1, chatId: 42, franchise: { name: "Estante" },
+      id: "batch", userId: 1, chatId: 42, franchiseId: random ? null : 1,
       deps: {
-        prepareBatch: async () => scenario === "insufficient"
-          ? { status: "insufficient", balance: 7 } : { status: "prepared", cards },
+        prepareBatch: async () => {
+          if (scenario === "insufficient") return { status: "insufficient", balance: 7 };
+          if (scenario === "empty") return { status: "empty" };
+          return { status: "prepared", draws };
+        },
         bookAnimation: "book",
         cardRevealDelayMs: 2000,
         delay: async (ms) => calls.push(ms),
@@ -34,6 +46,10 @@ for (const scenario of ["success", "partial", "rejected", "uncertain", "insuffic
         calls.push(method);
         if (method !== "sendMediaGroup") return;
         assert.equal(body.media.length, 10);
+        body.media.forEach(({ caption }, index) => {
+          assert.ok(caption.includes(`📚 ${draws[index].shelf.name}\n`));
+          assert.match(caption, /Comum/);
+        });
         if (scenario === "uncertain") throw new Error("timeout");
         if (scenario === "rejected") throw Object.assign(new Error("invalid media"), { telegramRejected: true });
         const messages = body.media.map(({ caption }, index) => ({
@@ -44,18 +60,21 @@ for (const scenario of ["success", "partial", "rejected", "uncertain", "insuffic
       notify: async (text) => notices.push(text),
     });
     assert.equal(notices.length, 1);
-    if (scenario === "insufficient") {
+    if (scenario === "insufficient" || scenario === "empty") {
       assert.deepEqual(calls, []);
-      assert.match(notices[0], /Faltam: 3/);
+      assert.match(notices[0], scenario === "insufficient" ? /Faltam: 3/ : /não há cartas disponíveis/);
       return;
     }
     assert.deepEqual(calls, ["sendAnimation", 2000, "sendMediaGroup"]);
-    if (scenario === "success") {
+    if (scenario === "success" || scenario === "random") {
       assert.equal(observed.length, 10);
-      assert.match(notices[0], /Novas cartas na coleção: 1\n🔁 Cartas repetidas: 9/);
+      assert.match(notices[0], /Novas cartas: 1\n🔁 Cartas repetidas: 9/);
+      if (random) assert.match(notices[0], /Estantes exploradas:\n📚 Estante: 4\n📚 Outra estante: 6/);
+      else assert.doesNotMatch(notices[0], /Estantes exploradas/);
     } else if (scenario === "partial") {
       assert.deepEqual(observed.map(({ index }) => index), [2, 9]);
       assert.match(notices[0], /devolvidas: 8/);
+      assert.match(notices[0], /Estantes exploradas:\n📚 Estante: 1\n📚 Outra estante: 1/);
     } else if (scenario === "rejected") {
       assert.deepEqual(observed, []);
       assert.match(notices[0], /10 explorações foram devolvidas/);
@@ -65,6 +84,57 @@ for (const scenario of ["success", "partial", "rejected", "uncertain", "insuffic
     }
   });
 }
+
+test("menu de lote exibe os dois modos, volta sem débito e encaminha apenas a estante escolhida", async (t) => {
+  const calls = [];
+  const request = async (method, body) => { calls.push({ method, body }); return true; };
+  t.mock.method(telegram, "telegramRequest", request);
+  t.mock.method(game, "getDartPlayer", async () => ({ dartsAvailable: 7 }));
+  const chat = { id: 88, type: "private" };
+  const user = { id: 8 };
+  const preparations = [];
+  const handle = createDartGameCallbackHandler({
+    telegramRequest: request,
+    getOrCreateUser: async ({ from }) => ({ id: from.id === chat.id ? user.id : 9 }),
+    getPlayableFranchises: async () => [
+      { franchise: { id: 7, name: "Primeira" } },
+      { franchise: { id: 8, name: "Segunda" } },
+    ],
+    prepareBatch: async (id, userId, franchiseId) => {
+      preparations.push({ id, userId, franchiseId });
+      return { status: "insufficient", balance: 7 };
+    },
+  });
+  const buttonRows = () => calls.findLast(({ body }) => body.reply_markup)?.body.reply_markup.inline_keyboard;
+  const click = (data, from = chat.id) => handle({
+    id: String(calls.length), data, from: { id: from },
+    message: { chat, message_id: 1 },
+  });
+  t.after(() => sessions.clearDartGameSession(chat.id, user.id));
+  await acervoCommand({ chat }, user, BATCH_SIZE);
+  assert.match(calls[0].body.text, /Explorações disponíveis: 7\n\nEscolha como deseja explorar:/);
+  const [[specific], [random]] = buttonRows();
+  assert.equal(specific.text, "📚 10 livros de uma estante");
+  assert.equal(random.text, "🎲 10 livros de estantes aleatórias");
+  await click(random.callback_data, 99);
+  assert.equal(preparations.length, 0);
+  await click(specific.callback_data);
+  const [shelves, [back]] = buttonRows();
+  assert.deepEqual(shelves.map(({ text }) => text), ["📚 Primeira", "📚 Segunda"]);
+  assert.equal(back.text, "↩️ Voltar");
+  await click(back.callback_data);
+  assert.deepEqual(buttonRows(), [[specific], [random]]);
+  await click(shelves[0].callback_data);
+  assert.equal(preparations.length, 0);
+  await click(specific.callback_data);
+  await click(shelves[1].callback_data);
+  assert.deepEqual(preparations.map(({ userId, franchiseId }) => [userId, franchiseId]), [[8, 8]]);
+  assert.ok(calls.some(({ body }) => body.text?.includes("Faltam: 3")));
+
+  await acervoCommand({ chat }, user, BATCH_SIZE);
+  await click(buttonRows()[1][0].callback_data);
+  assert.deepEqual(preparations.map(({ franchiseId }) => franchiseId), [8, null]);
+});
 
 test("callback de lote é privado e libera o dispatcher enquanto bloqueia cliques e sorteio individual", async () => {
   const batchId = randomUUID();
@@ -80,13 +150,12 @@ test("callback de lote é privado e libera o dispatcher enquanto bloqueia clique
     backgroundBatch: true,
     telegramRequest: async () => true,
     getOrCreateUser: async () => { identities += 1; return { id: 42 }; },
-    findPlayableFranchise: async () => ({ id: 7 }),
     prepareBatch: async () => { preparations += 1; return preparing; },
     consumeDart: async () => assert.fail("sorteio individual simultâneo"),
   });
   await handler({ ...query, message: { ...query.message, chat: { id: -42, type: "group" } } });
   assert.equal(identities, 0);
-  sessions.saveDartGameSession(42, 42, { stage: "shelf_selected", franchiseId: 7, batchId });
+  sessions.saveDartGameSession(42, 42, { stage: "batch_shelves", franchiseIds: [7], batchId });
   await handler(query);
   assert.equal(sessions.isBatchRunning(42), true);
   try {
